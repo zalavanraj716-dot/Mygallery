@@ -12,8 +12,17 @@ android {
         applicationId = "com.example.mygallery"
         minSdk = 24
         targetSdk = 35
-        versionCode = 2
-        versionName = "2.0"
+        versionCode = 3
+        versionName = "2.1"
+    }
+
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "password123"
+            keyAlias = "mygallery"
+            keyPassword = "password123"
+        }
     }
 
     buildFeatures {
