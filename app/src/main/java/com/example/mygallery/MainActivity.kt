@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayCircleFilled
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -192,7 +193,7 @@ fun GalleryApp() {
             TopAppBar(
                 title = {
                     Text(
-                        text = selectedFolder ?: if (selectedTab == 0) "Photos" else "Folders",
+                        text = selectedFolder ?: when (selectedTab) { 0 -> "Photos"; 1 -> "Folders"; else -> "Google Photos" },
                         fontWeight = FontWeight.SemiBold
                     )
                 },
@@ -219,6 +220,12 @@ fun GalleryApp() {
                         onClick = { selectedTab = 1 },
                         icon = { Icon(Icons.Default.Folder, contentDescription = "Folders") },
                         label = { Text("Folders") }
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 2,
+                        onClick = { selectedTab = 2 },
+                        icon = { Icon(Icons.Default.Cloud, contentDescription = "Google Photos") },
+                        label = { Text("Google") }
                     )
                 }
             }
@@ -247,6 +254,30 @@ fun GalleryApp() {
                     viewerStartIndex = index
                 }
             )
+        } else if (selectedTab == 2) {
+            Column(
+                modifier = Modifier.fillMaxSize().padding(padding),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Cloud,
+                    contentDescription = "Google Photos",
+                    tint = Color.Cyan,
+                    modifier = Modifier.size(72.dp)
+                )
+                Spacer(modifier = Modifier.height(16.dp))
+                Text("Google Photos Backup", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(modifier = Modifier.height(8.dp))
+                Text("Tamara Google account na badha backup photos juo", color = Color.Gray)
+                Spacer(modifier = Modifier.height(24.dp))
+                Button(onClick = {
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://photos.google.com"))
+                    context.startActivity(intent)
+                }) {
+                    Text("Google Photos Kholo")
+                }
+            }
         } else if (selectedTab == 0) {
             MediaGrid(
                 items = allMedia,
