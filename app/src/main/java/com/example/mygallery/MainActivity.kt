@@ -2,10 +2,12 @@ package com.example.mygallery
 
 import android.Manifest
 import android.app.Activity
+import android.app.UiModeManager
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -18,7 +20,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
@@ -40,9 +44,17 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -50,6 +62,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import coil.ImageLoader
 import coil.compose.AsyncImage
@@ -67,6 +80,11 @@ data class MediaItem(
     val isVideo: Boolean
 )
 
+fun isTvDevice(context: Context): Boolean {
+    val uiModeManager = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+    return uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -83,6 +101,7 @@ class MainActivity : ComponentActivity() {
 fun GalleryApp() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val isTv = remember { isTvDevice(context) }
 
     val imageLoader = remember {
         ImageLoader.Builder(context)
@@ -111,7 +130,7 @@ fun GalleryApp() {
     }
 
     var allMedia by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
-    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Photos, 1 = Folders
+    var selectedTab by remember { mutableIntStateOf(0) }
     var selectedFolder by remember { mutableStateOf<String?>(null) }
     var viewerItems by remember { mutableStateOf<List<MediaItem>?>(null) }
     var viewerStartIndex by remember { mutableIntStateOf(0) }
@@ -152,7 +171,6 @@ fun GalleryApp() {
         }
     }
 
-    // Full-screen Viewer Overlay
     if (viewerItems != null) {
         BackHandler { viewerItems = null }
         FullScreenViewer(
@@ -165,7 +183,6 @@ fun GalleryApp() {
         return
     }
 
-    // Back from Folder View
     if (selectedFolder != null) {
         BackHandler { selectedFolder = null }
     }
@@ -223,6 +240,7 @@ fun GalleryApp() {
             MediaGrid(
                 items = folderMedia,
                 imageLoader = imageLoader,
+                columns = if (isTv) 5 else 3,
                 modifier = Modifier.padding(padding),
                 onItemClick = { index ->
                     viewerItems = folderMedia
@@ -233,6 +251,7 @@ fun GalleryApp() {
             MediaGrid(
                 items = allMedia,
                 imageLoader = imageLoader,
+                columns = if (isTv) 5 else 3,
                 modifier = Modifier.padding(padding),
                 onItemClick = { index ->
                     viewerItems = allMedia
@@ -244,15 +263,30 @@ fun GalleryApp() {
                 allMedia.groupBy { it.folderName }.entries.toList()
             }
             LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
+                columns = GridCells.Fixed(if (isTv) 4 else 2),
                 modifier = Modifier.fillMaxSize().padding(padding),
-                contentPadding = PaddingValues(12.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                contentPadding = PaddingValues(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
                 items(folders, key = { it.key }) { (folderName, items) ->
+                    var isFocused by remember { mutableStateOf(false) }
                     Column(
-                        modifier = Modifier.clickable { selectedFolder = folderName }
+                        modifier = Modifier
+                            .zIndex(if (isFocused) 1f else 0f)
+                            .graphicsLayer(
+                                scaleX = if (isFocused) 1.05f else 1f,
+                                scaleY = if (isFocused) 1.05f else 1f
+                            )
+                            .clip(RoundedCornerShape(12.dp))
+                            .border(
+                                width = if (isFocused) 3.dp else 0.dp,
+                                color = if (isFocused) Color.Cyan else Color.Transparent,
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                            .onFocusChanged { isFocused = it.isFocused }
+                            .clickable { selectedFolder = folderName }
+                            .padding(4.dp)
                     ) {
                         AsyncImage(
                             model = items.first().uri,
@@ -262,7 +296,7 @@ fun GalleryApp() {
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .aspectRatio(1f)
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(10.dp))
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
@@ -287,21 +321,34 @@ fun GalleryApp() {
 fun MediaGrid(
     items: List<MediaItem>,
     imageLoader: ImageLoader,
+    columns: Int,
     modifier: Modifier = Modifier,
     onItemClick: (Int) -> Unit
 ) {
     LazyVerticalGrid(
-        columns = GridCells.Fixed(3),
+        columns = GridCells.Fixed(columns),
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(2.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+        contentPadding = PaddingValues(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         items(items.size, key = { items[it].uri.toString() }) { index ->
             val item = items[index]
+            var isFocused by remember { mutableStateOf(false) }
             Box(
                 modifier = Modifier
                     .aspectRatio(1f)
+                    .zIndex(if (isFocused) 1f else 0f)
+                    .graphicsLayer(
+                        scaleX = if (isFocused) 1.06f else 1f,
+                        scaleY = if (isFocused) 1.06f else 1f
+                    )
+                    .border(
+                        width = if (isFocused) 3.dp else 0.dp,
+                        color = if (isFocused) Color.Cyan else Color.Transparent,
+                        shape = RoundedCornerShape(4.dp)
+                    )
+                    .onFocusChanged { isFocused = it.isFocused }
                     .clickable { onItemClick(index) }
             ) {
                 AsyncImage(
@@ -336,8 +383,22 @@ fun FullScreenViewer(
     onDelete: (MediaItem) -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val pagerState = rememberPagerState(initialPage = startIndex, pageCount = { items.size })
     val currentItem = items.getOrNull(pagerState.currentPage)
+    val focusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        focusRequester.requestFocus()
+    }
+
+    fun playVideo(item: MediaItem) {
+        val playIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(item.uri, "video/*")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(playIntent)
+    }
 
     Scaffold(
         containerColor = Color.Black,
@@ -390,6 +451,33 @@ fun FullScreenViewer(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .focusRequester(focusRequester)
+                .focusable()
+                .onPreviewKeyEvent { event ->
+                    if (event.type == KeyEventType.KeyDown) {
+                        when (event.key) {
+                            Key.DirectionRight -> {
+                                if (pagerState.currentPage < items.lastIndex) {
+                                    scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
+                                }
+                                true
+                            }
+                            Key.DirectionLeft -> {
+                                if (pagerState.currentPage > 0) {
+                                    scope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) }
+                                }
+                                true
+                            }
+                            Key.DirectionCenter, Key.Enter -> {
+                                if (currentItem?.isVideo == true) {
+                                    playVideo(currentItem)
+                                    true
+                                } else false
+                            }
+                            else -> false
+                        }
+                    } else false
+                }
         ) { page ->
             val item = items[page]
             var scale by remember { mutableFloatStateOf(1f) }
@@ -431,13 +519,7 @@ fun FullScreenViewer(
                 )
                 if (item.isVideo) {
                     IconButton(
-                        onClick = {
-                            val playIntent = Intent(Intent.ACTION_VIEW).apply {
-                                setDataAndType(item.uri, "video/*")
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }
-                            context.startActivity(playIntent)
-                        },
+                        onClick = { playVideo(item) },
                         modifier = Modifier.size(72.dp)
                     ) {
                         Icon(
