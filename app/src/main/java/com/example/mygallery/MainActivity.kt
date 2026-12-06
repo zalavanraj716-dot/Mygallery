@@ -1,6 +1,7 @@
 package com.example.mygallery
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.UiModeManager
 import android.content.ContentUris
@@ -12,6 +13,11 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -34,11 +40,12 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayCircleFilled
-import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -63,6 +70,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import coil.ImageLoader
@@ -131,10 +139,11 @@ fun GalleryApp() {
     }
 
     var allMedia by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
-    var selectedTab by remember { mutableIntStateOf(0) }
+    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Photos, 1 = Folders, 2 = Google Photos
     var selectedFolder by remember { mutableStateOf<String?>(null) }
     var viewerItems by remember { mutableStateOf<List<MediaItem>?>(null) }
     var viewerStartIndex by remember { mutableIntStateOf(0) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
     fun refreshMedia() {
         scope.launch {
@@ -193,7 +202,11 @@ fun GalleryApp() {
             TopAppBar(
                 title = {
                     Text(
-                        text = selectedFolder ?: when (selectedTab) { 0 -> "Photos"; 1 -> "Folders"; else -> "Google Photos" },
+                        text = selectedFolder ?: when (selectedTab) {
+                            0 -> "Photos"
+                            1 -> "Folders"
+                            else -> "Google Photos"
+                        },
                         fontWeight = FontWeight.SemiBold
                     )
                 },
@@ -201,6 +214,13 @@ fun GalleryApp() {
                     if (selectedFolder != null) {
                         IconButton(onClick = { selectedFolder = null }) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        }
+                    }
+                },
+                actions = {
+                    if (selectedTab == 2 && selectedFolder == null) {
+                        IconButton(onClick = { webViewRef?.reload() }) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Reload")
                         }
                     }
                 }
@@ -231,7 +251,12 @@ fun GalleryApp() {
             }
         }
     ) { padding ->
-        if (!hasPermission) {
+        if (selectedTab == 2 && selectedFolder == null) {
+            GooglePhotosWebView(
+                modifier = Modifier.fillMaxSize().padding(padding),
+                onWebViewReady = { webViewRef = it }
+            )
+        } else if (!hasPermission) {
             Box(
                 modifier = Modifier.fillMaxSize().padding(padding),
                 contentAlignment = Alignment.Center
@@ -254,30 +279,6 @@ fun GalleryApp() {
                     viewerStartIndex = index
                 }
             )
-        } else if (selectedTab == 2) {
-            Column(
-                modifier = Modifier.fillMaxSize().padding(padding),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Cloud,
-                    contentDescription = "Google Photos",
-                    tint = Color.Cyan,
-                    modifier = Modifier.size(72.dp)
-                )
-                Spacer(modifier = Modifier.height(16.dp))
-                Text("Google Photos Backup", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(modifier = Modifier.height(8.dp))
-                Text("Tamara Google account na badha backup photos juo", color = Color.Gray)
-                Spacer(modifier = Modifier.height(24.dp))
-                Button(onClick = {
-                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://photos.google.com"))
-                    context.startActivity(intent)
-                }) {
-                    Text("Google Photos Kholo")
-                }
-            }
         } else if (selectedTab == 0) {
             MediaGrid(
                 items = allMedia,
@@ -346,6 +347,59 @@ fun GalleryApp() {
             }
         }
     }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun GooglePhotosWebView(
+    modifier: Modifier = Modifier,
+    onWebViewReady: (WebView) -> Unit
+) {
+    var webView by remember { mutableStateOf<WebView?>(null) }
+
+    BackHandler(enabled = webView?.canGoBack() == true) {
+        webView?.goBack()
+    }
+
+    AndroidView(
+        modifier = modifier,
+        factory = { context ->
+            WebView(context).apply {
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                settings.apply {
+                    javaScriptEnabled = true
+                    domStorageEnabled = true
+                    databaseEnabled = true
+                    useWideViewPort = true
+                    loadWithOverviewMode = true
+                    setSupportZoom(true)
+                    builtInZoomControls = true
+                    displayZoomControls = false
+                    // Strip "; wv" so Google Sign-In works inside WebView
+                    userAgentString = userAgentString.replace("; wv", "")
+                }
+
+                val cookieManager = CookieManager.getInstance()
+                cookieManager.setAcceptCookie(true)
+                cookieManager.setAcceptThirdPartyCookies(this, true)
+
+                webViewClient = object : WebViewClient() {
+                    override fun onPageFinished(view: WebView?, url: String?) {
+                        super.onPageFinished(view, url)
+                        CookieManager.getInstance().flush()
+                    }
+                }
+                webChromeClient = WebChromeClient()
+
+                loadUrl("https://photos.google.com")
+                webView = this
+                onWebViewReady(this)
+            }
+        }
+    )
 }
 
 @Composable
