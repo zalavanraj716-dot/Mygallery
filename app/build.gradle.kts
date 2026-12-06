@@ -12,8 +12,8 @@ android {
         applicationId = "com.example.mygallery"
         minSdk = 24
         targetSdk = 35
-        versionCode = 7
-        versionName = "2.4"
+        versionCode = 9
+        versionName = "3.0"
     }
 
     signingConfigs {
@@ -46,6 +46,7 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.activity:activity-compose:1.9.3")
+    implementation("androidx.browser:browser:1.8.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("io.coil-kt:coil-video:2.7.0")
 }

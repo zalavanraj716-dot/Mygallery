@@ -1,7 +1,6 @@
 package com.example.mygallery
 
 import android.Manifest
-import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.UiModeManager
 import android.content.ContentUris
@@ -13,11 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
-import android.view.ViewGroup
-import android.webkit.CookieManager
-import android.webkit.WebChromeClient
-import android.webkit.WebView
-import android.webkit.WebViewClient
+import android.text.format.Formatter
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -25,14 +20,23 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.browser.customtabs.CustomTabColorSchemeParams
+import androidx.browser.customtabs.CustomTabsIntent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.pager.HorizontalPager
@@ -41,11 +45,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Cloud
-import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayCircleFilled
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -56,6 +60,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
@@ -70,7 +75,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import coil.ImageLoader
@@ -79,6 +83,10 @@ import coil.decode.VideoFrameDecoder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 data class MediaItem(
     val id: Long,
@@ -86,7 +94,24 @@ data class MediaItem(
     val name: String,
     val folderName: String,
     val dateAdded: Long,
+    val size: Long,
+    val width: Int,
+    val height: Int,
+    val durationMs: Long,
     val isVideo: Boolean
+)
+
+private val GoogleDarkScheme = darkColorScheme(
+    primary = Color(0xFF8AB4F8),
+    onPrimary = Color(0xFF002D6F),
+    primaryContainer = Color(0xFF1F3760),
+    onPrimaryContainer = Color(0xFFD2E3FC),
+    background = Color(0xFF121316),
+    surface = Color(0xFF121316),
+    surfaceVariant = Color(0xFF1E2025),
+    onBackground = Color(0xFFE3E3E3),
+    onSurface = Color(0xFFE3E3E3),
+    onSurfaceVariant = Color(0xFF9AA0A6)
 )
 
 fun isTvDevice(context: Context): Boolean {
@@ -94,11 +119,55 @@ fun isTvDevice(context: Context): Boolean {
     return uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
 }
 
+fun openGooglePhotos(context: Context) {
+    val url = Uri.parse("https://photos.google.com")
+    try {
+        val colorParams = CustomTabColorSchemeParams.Builder()
+            .setToolbarColor(android.graphics.Color.parseColor("#121316"))
+            .build()
+        val customTabsIntent = CustomTabsIntent.Builder()
+            .setDefaultColorSchemeParams(colorParams)
+            .setShowTitle(true)
+            .build()
+        customTabsIntent.launchUrl(context, url)
+    } catch (e: Exception) {
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW, url))
+        } catch (ex: Exception) {
+            Toast.makeText(context, "Browser nathi malyu", Toast.LENGTH_SHORT).show()
+        }
+    }
+}
+
+fun formatDateHeader(timestampSec: Long): String {
+    val itemCal = Calendar.getInstance().apply { timeInMillis = timestampSec * 1000L }
+    val todayCal = Calendar.getInstance()
+    val yesterdayCal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }
+
+    return when {
+        itemCal.get(Calendar.YEAR) == todayCal.get(Calendar.YEAR) &&
+                itemCal.get(Calendar.DAY_OF_YEAR) == todayCal.get(Calendar.DAY_OF_YEAR) -> "Today"
+        itemCal.get(Calendar.YEAR) == yesterdayCal.get(Calendar.YEAR) &&
+                itemCal.get(Calendar.DAY_OF_YEAR) == yesterdayCal.get(Calendar.DAY_OF_YEAR) -> "Yesterday"
+        itemCal.get(Calendar.YEAR) == todayCal.get(Calendar.YEAR) ->
+            SimpleDateFormat("EEE, d MMM", Locale.getDefault()).format(Date(timestampSec * 1000L))
+        else ->
+            SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(Date(timestampSec * 1000L))
+    }
+}
+
+fun formatDuration(ms: Long): String {
+    val totalSec = ms / 1000
+    val min = totalSec / 60
+    val sec = totalSec % 60
+    return String.format(Locale.getDefault(), "%d:%02d", min, sec)
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
+            MaterialTheme(colorScheme = GoogleDarkScheme) {
                 GalleryApp()
             }
         }
@@ -139,11 +208,10 @@ fun GalleryApp() {
     }
 
     var allMedia by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
-    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Photos, 1 = Folders, 2 = Google Photos
+    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Photos, 1 = Folders
     var selectedFolder by remember { mutableStateOf<String?>(null) }
     var viewerItems by remember { mutableStateOf<List<MediaItem>?>(null) }
     var viewerStartIndex by remember { mutableIntStateOf(0) }
-    var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
     fun refreshMedia() {
         scope.launch {
@@ -198,16 +266,17 @@ fun GalleryApp() {
     }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                ),
                 title = {
                     Text(
-                        text = selectedFolder ?: when (selectedTab) {
-                            0 -> "Photos"
-                            1 -> "Folders"
-                            else -> "Google Photos"
-                        },
-                        fontWeight = FontWeight.SemiBold
+                        text = selectedFolder ?: if (selectedTab == 0) "Gallery" else "Folders",
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Medium
                     )
                 },
                 navigationIcon = {
@@ -218,17 +287,22 @@ fun GalleryApp() {
                     }
                 },
                 actions = {
-                    if (selectedTab == 2 && selectedFolder == null) {
-                        IconButton(onClick = { webViewRef?.reload() }) {
-                            Icon(Icons.Default.Refresh, contentDescription = "Reload")
-                        }
+                    IconButton(onClick = { openGooglePhotos(context) }) {
+                        Icon(
+                            imageVector = Icons.Default.Cloud,
+                            contentDescription = "Google Backup Photos",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
                     }
                 }
             )
         },
         bottomBar = {
             if (selectedFolder == null) {
-                NavigationBar {
+                NavigationBar(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    tonalElevation = 0.dp
+                ) {
                     NavigationBarItem(
                         selected = selectedTab == 0,
                         onClick = { selectedTab = 0 },
@@ -242,52 +316,60 @@ fun GalleryApp() {
                         label = { Text("Folders") }
                     )
                     NavigationBarItem(
-                        selected = selectedTab == 2,
-                        onClick = { selectedTab = 2 },
-                        icon = { Icon(Icons.Default.Cloud, contentDescription = "Google Photos") },
-                        label = { Text("Google") }
+                        selected = false,
+                        onClick = { openGooglePhotos(context) },
+                        icon = { Icon(Icons.Default.Cloud, contentDescription = "Google Backup") },
+                        label = { Text("Google Backup") }
                     )
                 }
             }
         }
     ) { padding ->
-        if (selectedTab == 2 && selectedFolder == null) {
-            GooglePhotosWebView(
-                modifier = Modifier.fillMaxSize().padding(padding),
-                onWebViewReady = { webViewRef = it }
-            )
-        } else if (!hasPermission) {
+        if (!hasPermission) {
             Box(
                 modifier = Modifier.fillMaxSize().padding(padding),
                 contentAlignment = Alignment.Center
             ) {
-                Button(onClick = { permissionLauncher.launch(permissions) }) {
-                    Text("Photos & Videos Permission Aapo")
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(
+                        imageVector = Icons.Default.PhotoLibrary,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(64.dp)
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Text("Photos & Videos jova permission aapo", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(modifier = Modifier.height(20.dp))
+                    Button(onClick = { permissionLauncher.launch(permissions) }) {
+                        Text("Allow Access")
+                    }
                 }
             }
         } else if (selectedFolder != null) {
             val folderMedia = remember(allMedia, selectedFolder) {
                 allMedia.filter { it.folderName == selectedFolder }
             }
-            MediaGrid(
+            DateGroupedMediaGrid(
                 items = folderMedia,
                 imageLoader = imageLoader,
-                columns = if (isTv) 5 else 3,
+                columns = if (isTv) 6 else 4,
                 modifier = Modifier.padding(padding),
-                onItemClick = { index ->
+                onItemClick = { clickedItem ->
+                    val idx = folderMedia.indexOfFirst { it.uri == clickedItem.uri }.coerceAtLeast(0)
                     viewerItems = folderMedia
-                    viewerStartIndex = index
+                    viewerStartIndex = idx
                 }
             )
         } else if (selectedTab == 0) {
-            MediaGrid(
+            DateGroupedMediaGrid(
                 items = allMedia,
                 imageLoader = imageLoader,
-                columns = if (isTv) 5 else 3,
+                columns = if (isTv) 6 else 4,
                 modifier = Modifier.padding(padding),
-                onItemClick = { index ->
+                onItemClick = { clickedItem ->
+                    val idx = allMedia.indexOfFirst { it.uri == clickedItem.uri }.coerceAtLeast(0)
                     viewerItems = allMedia
-                    viewerStartIndex = index
+                    viewerStartIndex = idx
                 }
             )
         } else {
@@ -299,7 +381,7 @@ fun GalleryApp() {
                 modifier = Modifier.fillMaxSize().padding(padding),
                 contentPadding = PaddingValues(16.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp)
+                verticalArrangement = Arrangement.spacedBy(20.dp)
             ) {
                 items(folders, key = { it.key }) { (folderName, items) ->
                     var isFocused by remember { mutableStateOf(false) }
@@ -307,14 +389,14 @@ fun GalleryApp() {
                         modifier = Modifier
                             .zIndex(if (isFocused) 1f else 0f)
                             .graphicsLayer(
-                                scaleX = if (isFocused) 1.05f else 1f,
-                                scaleY = if (isFocused) 1.05f else 1f
+                                scaleX = if (isFocused) 1.04f else 1f,
+                                scaleY = if (isFocused) 1.04f else 1f
                             )
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(16.dp))
                             .border(
                                 width = if (isFocused) 3.dp else 0.dp,
-                                color = if (isFocused) Color.Cyan else Color.Transparent,
-                                shape = RoundedCornerShape(12.dp)
+                                color = if (isFocused) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                shape = RoundedCornerShape(16.dp)
                             )
                             .onFocusChanged { isFocused = it.isFocused }
                             .clickable { selectedFolder = folderName }
@@ -328,19 +410,22 @@ fun GalleryApp() {
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .aspectRatio(1f)
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(14.dp))
                         )
-                        Spacer(modifier = Modifier.height(6.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             text = folderName,
+                            fontSize = 15.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 4.dp)
                         )
                         Text(
                             text = "${items.size} items",
                             fontSize = 12.sp,
-                            color = Color.Gray
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 4.dp)
                         )
                     }
                 }
@@ -349,109 +434,79 @@ fun GalleryApp() {
     }
 }
 
-@SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun GooglePhotosWebView(
-    modifier: Modifier = Modifier,
-    onWebViewReady: (WebView) -> Unit
-) {
-    var webView by remember { mutableStateOf<WebView?>(null) }
-
-    BackHandler(enabled = webView?.canGoBack() == true) {
-        webView?.goBack()
-    }
-
-    AndroidView(
-        modifier = modifier,
-        factory = { context ->
-            WebView(context).apply {
-                layoutParams = ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
-                settings.apply {
-                    javaScriptEnabled = true
-                    domStorageEnabled = true
-                    databaseEnabled = true
-                    useWideViewPort = true
-                    loadWithOverviewMode = true
-                    setSupportZoom(true)
-                    builtInZoomControls = true
-                    displayZoomControls = false
-                    // Strip "; wv" so Google Sign-In works inside WebView
-                    userAgentString = userAgentString.replace("; wv", "")
-                }
-
-                val cookieManager = CookieManager.getInstance()
-                cookieManager.setAcceptCookie(true)
-                cookieManager.setAcceptThirdPartyCookies(this, true)
-
-                webViewClient = object : WebViewClient() {
-                    override fun onPageFinished(view: WebView?, url: String?) {
-                        super.onPageFinished(view, url)
-                        CookieManager.getInstance().flush()
-                    }
-                }
-                webChromeClient = WebChromeClient()
-
-                loadUrl("https://photos.google.com")
-                webView = this
-                onWebViewReady(this)
-            }
-        }
-    )
-}
-
-@Composable
-fun MediaGrid(
+fun DateGroupedMediaGrid(
     items: List<MediaItem>,
     imageLoader: ImageLoader,
     columns: Int,
     modifier: Modifier = Modifier,
-    onItemClick: (Int) -> Unit
+    onItemClick: (MediaItem) -> Unit
 ) {
+    val grouped = remember(items) {
+        items.groupBy { formatDateHeader(it.dateAdded) }
+    }
+
     LazyVerticalGrid(
         columns = GridCells.Fixed(columns),
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        items(items.size, key = { items[it].uri.toString() }) { index ->
-            val item = items[index]
-            var isFocused by remember { mutableStateOf(false) }
-            Box(
-                modifier = Modifier
-                    .aspectRatio(1f)
-                    .zIndex(if (isFocused) 1f else 0f)
-                    .graphicsLayer(
-                        scaleX = if (isFocused) 1.06f else 1f,
-                        scaleY = if (isFocused) 1.06f else 1f
-                    )
-                    .border(
-                        width = if (isFocused) 3.dp else 0.dp,
-                        color = if (isFocused) Color.Cyan else Color.Transparent,
-                        shape = RoundedCornerShape(4.dp)
-                    )
-                    .onFocusChanged { isFocused = it.isFocused }
-                    .clickable { onItemClick(index) }
+        grouped.forEach { (dateLabel, groupItems) ->
+            item(
+                key = "header_$dateLabel",
+                span = { GridItemSpan(maxLineSpan) }
             ) {
-                AsyncImage(
-                    model = item.uri,
-                    imageLoader = imageLoader,
-                    contentDescription = item.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+                Text(
+                    text = dateLabel,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(start = 12.dp, top = 14.dp, bottom = 8.dp)
                 )
-                if (item.isVideo) {
-                    Icon(
-                        imageVector = Icons.Default.PlayCircleFilled,
-                        contentDescription = "Video",
-                        tint = Color.White.copy(alpha = 0.85f),
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .size(36.dp)
+            }
+
+            items(groupItems, key = { it.uri.toString() }) { item ->
+                var isFocused by remember { mutableStateOf(false) }
+                Box(
+                    modifier = Modifier
+                        .aspectRatio(1f)
+                        .zIndex(if (isFocused) 1f else 0f)
+                        .graphicsLayer(
+                            scaleX = if (isFocused) 1.06f else 1f,
+                            scaleY = if (isFocused) 1.06f else 1f
+                        )
+                        .border(
+                            width = if (isFocused) 3.dp else 0.dp,
+                            color = if (isFocused) MaterialTheme.colorScheme.primary else Color.Transparent
+                        )
+                        .onFocusChanged { isFocused = it.isFocused }
+                        .clickable { onItemClick(item) }
+                ) {
+                    AsyncImage(
+                        model = item.uri,
+                        imageLoader = imageLoader,
+                        contentDescription = item.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
                     )
+                    if (item.isVideo) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(4.dp)
+                                .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(4.dp))
+                                .padding(horizontal = 5.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = formatDuration(item.durationMs),
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -472,6 +527,8 @@ fun FullScreenViewer(
     val pagerState = rememberPagerState(initialPage = startIndex, pageCount = { items.size })
     val currentItem = items.getOrNull(pagerState.currentPage)
     val focusRequester = remember { FocusRequester() }
+    var showBars by remember { mutableStateOf(true) }
+    var showInfoSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         focusRequester.requestFocus()
@@ -485,57 +542,15 @@ fun FullScreenViewer(
         context.startActivity(playIntent)
     }
 
-    Scaffold(
-        containerColor = Color.Black,
-        topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Black.copy(alpha = 0.7f)),
-                title = {
-                    Text(
-                        text = currentItem?.name ?: "",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        fontSize = 16.sp
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onClose) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
-                    }
-                }
-            )
-        },
-        bottomBar = {
-            if (currentItem != null) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Color.Black.copy(alpha = 0.7f))
-                        .padding(vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly
-                ) {
-                    IconButton(onClick = {
-                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = if (currentItem.isVideo) "video/*" else "image/*"
-                            putExtra(Intent.EXTRA_STREAM, currentItem.uri)
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }
-                        context.startActivity(Intent.createChooser(shareIntent, "Share via"))
-                    }) {
-                        Icon(Icons.Default.Share, contentDescription = "Share", tint = Color.White)
-                    }
-                    IconButton(onClick = { onDelete(currentItem) }) {
-                        Icon(Icons.Default.Delete, contentDescription = "Delete", tint = Color.White)
-                    }
-                }
-            }
-        }
-    ) { padding ->
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+    ) {
         HorizontalPager(
             state = pagerState,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
                 .focusRequester(focusRequester)
                 .focusable()
                 .onPreviewKeyEvent { event ->
@@ -557,7 +572,10 @@ fun FullScreenViewer(
                                 if (currentItem?.isVideo == true) {
                                     playVideo(currentItem)
                                     true
-                                } else false
+                                } else {
+                                    showBars = !showBars
+                                    true
+                                }
                             }
                             else -> false
                         }
@@ -573,6 +591,7 @@ fun FullScreenViewer(
                     .fillMaxSize()
                     .pointerInput(Unit) {
                         detectTapGestures(
+                            onTap = { showBars = !showBars },
                             onDoubleTap = {
                                 scale = if (scale > 1f) 1f else 2.5f
                                 offset = Offset.Zero
@@ -580,10 +599,19 @@ fun FullScreenViewer(
                         )
                     }
                     .pointerInput(Unit) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            val newScale = (scale * zoom).coerceIn(1f, 4f)
-                            scale = newScale
-                            offset = if (newScale > 1f) offset + pan else Offset.Zero
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            do {
+                                val event = awaitPointerEvent()
+                                val zoomChange = event.calculateZoom()
+                                val panChange = event.calculatePan()
+                                if (zoomChange != 1f || scale > 1f) {
+                                    val newScale = (scale * zoomChange).coerceIn(1f, 4f)
+                                    scale = newScale
+                                    offset = if (newScale > 1f) offset + panChange else Offset.Zero
+                                    event.changes.forEach { it.consume() }
+                                }
+                            } while (event.changes.any { it.pressed })
                         }
                     },
                 contentAlignment = Alignment.Center
@@ -605,18 +633,154 @@ fun FullScreenViewer(
                 if (item.isVideo) {
                     IconButton(
                         onClick = { playVideo(item) },
-                        modifier = Modifier.size(72.dp)
+                        modifier = Modifier.size(76.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.PlayCircleFilled,
                             contentDescription = "Play Video",
-                            tint = Color.White,
-                            modifier = Modifier.size(64.dp)
+                            tint = Color.White.copy(alpha = 0.9f),
+                            modifier = Modifier.size(68.dp)
                         )
                     }
                 }
             }
         }
+
+        // Top Overlay Bar
+        AnimatedVisibility(
+            visible = showBars,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.TopCenter)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Black.copy(alpha = 0.75f), Color.Transparent)
+                        )
+                    )
+                    .statusBarsPadding()
+                    .padding(horizontal = 8.dp, vertical = 10.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onClose) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
+                    }
+                    Column(modifier = Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                        Text(
+                            text = currentItem?.let { formatDateHeader(it.dateAdded) } ?: "",
+                            color = Color.White,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = currentItem?.name ?: "",
+                            color = Color.White.copy(alpha = 0.75f),
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
+        // Bottom Action Bar
+        AnimatedVisibility(
+            visible = showBars && currentItem != null,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.8f))
+                        )
+                    )
+                    .navigationBarsPadding()
+                    .padding(vertical = 14.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.clickable {
+                        currentItem?.let { item ->
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = if (item.isVideo) "video/*" else "image/*"
+                                putExtra(Intent.EXTRA_STREAM, item.uri)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(Intent.createChooser(shareIntent, "Share via"))
+                        }
+                    }.padding(horizontal = 16.dp, vertical = 4.dp)
+                ) {
+                    Icon(Icons.Default.Share, contentDescription = "Share", tint = Color.White)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text("Share", color = Color.White, fontSize = 12.sp)
+                }
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.clickable { showInfoSheet = true }
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                ) {
+                    Icon(Icons.Default.Info, contentDescription = "Details", tint = Color.White)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text("Details", color = Color.White, fontSize = 12.sp)
+                }
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.clickable { currentItem?.let { onDelete(it) } }
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                ) {
+                    Icon(Icons.Default.DeleteOutline, contentDescription = "Delete", tint = Color.White)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text("Delete", color = Color.White, fontSize = 12.sp)
+                }
+            }
+        }
+
+        // Photo Details Bottom Sheet
+        if (showInfoSheet && currentItem != null) {
+            ModalBottomSheet(
+                onDismissRequest = { showInfoSheet = false },
+                containerColor = MaterialTheme.colorScheme.surfaceVariant
+            ) {
+                val dateFormatted = remember(currentItem.dateAdded) {
+                    SimpleDateFormat("EEE, d MMM yyyy • hh:mm a", Locale.getDefault())
+                        .format(Date(currentItem.dateAdded * 1000L))
+                }
+                val sizeFormatted = remember(currentItem.size) {
+                    Formatter.formatShortFileSize(context, currentItem.size)
+                }
+                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp)) {
+                    Text("Details", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(modifier = Modifier.height(16.dp))
+                    DetailRow("File name", currentItem.name)
+                    DetailRow("Folder", currentItem.folderName)
+                    DetailRow("Date", dateFormatted)
+                    DetailRow("Size", sizeFormatted)
+                    if (currentItem.width > 0 && currentItem.height > 0) {
+                        DetailRow("Resolution", "${currentItem.width} × ${currentItem.height}")
+                    }
+                    Spacer(modifier = Modifier.height(24.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun DetailRow(label: String, value: String) {
+    Column(modifier = Modifier.padding(vertical = 6.dp)) {
+        Text(label, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurface)
     }
 }
 
@@ -624,12 +788,29 @@ suspend fun loadAllMedia(context: Context): List<MediaItem> = withContext(Dispat
     val list = mutableListOf<MediaItem>()
 
     fun queryUri(collection: Uri, isVideo: Boolean) {
-        val projection = arrayOf(
-            MediaStore.MediaColumns._ID,
-            MediaStore.MediaColumns.DISPLAY_NAME,
-            MediaStore.MediaColumns.BUCKET_DISPLAY_NAME,
-            MediaStore.MediaColumns.DATE_ADDED
-        )
+        val projection = if (isVideo) {
+            arrayOf(
+                MediaStore.MediaColumns._ID,
+                MediaStore.MediaColumns.DISPLAY_NAME,
+                MediaStore.MediaColumns.BUCKET_DISPLAY_NAME,
+                MediaStore.MediaColumns.DATE_ADDED,
+                MediaStore.MediaColumns.SIZE,
+                MediaStore.MediaColumns.WIDTH,
+                MediaStore.MediaColumns.HEIGHT,
+                MediaStore.Video.Media.DURATION
+            )
+        } else {
+            arrayOf(
+                MediaStore.MediaColumns._ID,
+                MediaStore.MediaColumns.DISPLAY_NAME,
+                MediaStore.MediaColumns.BUCKET_DISPLAY_NAME,
+                MediaStore.MediaColumns.DATE_ADDED,
+                MediaStore.MediaColumns.SIZE,
+                MediaStore.MediaColumns.WIDTH,
+                MediaStore.MediaColumns.HEIGHT
+            )
+        }
+
         context.contentResolver.query(
             collection,
             projection,
@@ -641,14 +822,22 @@ suspend fun loadAllMedia(context: Context): List<MediaItem> = withContext(Dispat
             val nameCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
             val folderCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME)
             val dateCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_ADDED)
+            val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
+            val widthCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.WIDTH)
+            val heightCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.HEIGHT)
+            val durationCol = if (isVideo) cursor.getColumnIndex(MediaStore.Video.Media.DURATION) else -1
 
             while (cursor.moveToNext()) {
                 val id = cursor.getLong(idCol)
                 val name = cursor.getString(nameCol) ?: "Unknown"
                 val folder = cursor.getString(folderCol) ?: "Other"
                 val date = cursor.getLong(dateCol)
+                val size = cursor.getLong(sizeCol)
+                val width = cursor.getInt(widthCol)
+                val height = cursor.getInt(heightCol)
+                val duration = if (durationCol >= 0) cursor.getLong(durationCol) else 0L
                 val uri = ContentUris.withAppendedId(collection, id)
-                list.add(MediaItem(id, uri, name, folder, date, isVideo))
+                list.add(MediaItem(id, uri, name, folder, date, size, width, height, duration, isVideo))
             }
         }
     }
